@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Flash Share Pro</title>
+    
+    <meta name="theme-color" content="#111827">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Flash Share">
+    
+    <!-- إدراج Manifest مباشرة داخل HTML كـ Data URI لجعل التطبيق قابل للتثبيت كبرنامج -->
+    <link rel="manifest" href="data:application/manifest+json;charset=utf-8,%7B%22name%22%3A%22Flash%20Share%20Pro%22%2C%22short_name%22%3A%22Flash%20Share%22%2C%22start_url%22%3A%22.%22%2C%22display%22%3A%22standalone%22%2C%22background_color%22%3A%22%23111827%22%2C%22theme_color%22%3A%22%233B82F6%22%2C%22icons%22%3A%5B%7B%22src%22%3A%22https%3A%2F%2Fi.ibb.co%2FXk7vDc00%2Fc68bb6c3-95fe-4b95-8ae6-32793c52b704.jpg%22%2C%22sizes%22%3A%22512x512%22%2C%22type%22%3A%22image%2Fjpeg%22%2C%22purpose%22%3A%22any%20maskable%22%7D%5D%7D">
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        const colors =['green', 'emerald', 'teal', 'cyan', 'sky', 'blue', 'indigo', 'violet', 'purple', 'fuchsia', 'pink', 'rose', 'red', 'orange', 'amber', 'lime'];
+        const safelist =[];
+        colors.forEach(c => {
+            safelist.push(`bg-${c}-500`, `bg-${c}-100`, `bg-${c}-50`, `bg-${c}-600`, `bg-${c}-900`, `text-${c}-500`, `text-${c}-600`, `text-${c}-700`, `border-${c}-700`, `border-${c}-500`, `border-${c}-200`, `border-${c}-800`, `ring-${c}-500`);
+        });
+
+        tailwind.config = {
+            darkMode: 'class',
+            safelist: safelist,
+            theme: { extend: { fontFamily: { rubik:['Rubik', 'sans-serif'] } } }
+        }
+    </script>
+    
+    <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700;800;900&display=swap" rel="stylesheet">
+
+    <!-- مكتبات React الأساسية و Supabase -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://unpkg.com/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+
+    <style>
+        body { font-family: 'Rubik', sans-serif; overflow: hidden; background-color: #f9fafb; margin: 0; user-select: none; }
+        .dark body { background-color: #111827; }
+        ::-webkit-scrollbar { width: 0px; background: transparent; }
+        
+        /* حركات بديلة سريعة وآمنة */
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(15px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .animate-fade { animation: fadeIn 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        // نظام لضمان عدم ظهور الشاشة البيضاء أبداً
+        class ErrorBoundary extends React.Component {
+            constructor(props) { super(props); this.state = { hasError: false, errorInfo: null }; }
+            static getDerivedStateFromError(error) { return { hasError: true, errorInfo: error.message }; }
+            render() {
+                if (this.state.hasError) return (
+                    <div className="p-8 text-center text-red-600 font-bold bg-white h-screen flex flex-col items-center justify-center">
+                        <h1 className="text-2xl mb-4">حدث خطأ داخلي</h1>
+                        <p className="text-gray-500" dir="ltr">{this.state.errorInfo}</p>
+                    </div>
+                );
+                return this.props.children; 
+            }
+        }
+
+        // كود Service Worker مدمج داخلياً لكي يظهر زر تثبيت التطبيق في المتصفح
+        try {
+            if ('serviceWorker' in navigator) {
+                const swCode = `
+                    self.addEventListener('install', (e) => self.skipWaiting());
+                    self.addEventListener('activate', (e) => self.clients.claim());
+                    self.addEventListener('fetch', (e) => {});
+                `;
+                const blob = new Blob([swCode], { type: 'application/javascript' });
+                navigator.serviceWorker.register(URL.createObjectURL(blob)).catch(() => {});
+            }
+        } catch(e) {}
+
+        const { useState, useEffect, useRef } = React;
+
+        // دالة آمنة لتوليد ID (لأن crypto.randomUUID لا تعمل على الشبكات المحلية غير المحمية)
+        const generateSafeID = () => {
+            if (window.crypto && window.crypto.randomUUID) {
+                try { return window.crypto.randomUUID(); } catch(e){}
+            }
+            return 'id-' + Date.now() + '-' + Math.random().toString(36).substr(2, 9);
+        };
+
+        // إعدادات Supabase
+        let supabase = null;
+        try {
+            const SUPABASE_URL = "https://durfamamnlfqkhsjstwn.supabase.co";
+            const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR1cmZhbWFtbmxmcWtoc2pzdHduIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYxODU0MTEsImV4cCI6MjA5MTc2MTQxMX0.Qanw8-jlAQBPJEIXv4ilsb5d-8sjKHonEHZXwmUlK8Y";
+            if (window.supabase) supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+        } catch (error) { console.error("Supabase Error:", error); }
+
+        const THEME_COLORS =['green', 'emerald', 'teal', 'cyan', 'sky', 'blue', 'indigo', 'violet', 'purple', 'fuchsia', 'pink', 'rose', 'red', 'orange', 'amber', 'lime'];
+
+        const Icons = {
+            User: () => <svg width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>,
+            Send: () => <svg width="24" height="24" fill="none" stroke="currentColor" strokeWidth="3" viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline></svg>,
+            Receive: () => <svg width="24" height="24" fill="none" stroke="currentColor" strokeWidth="3" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><polyline points="19 12 12 19 5 12"></polyline></svg>,
+            Paperclip: () => <svg width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>,
+            Trash: () => <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>,
+            Check: () => <svg width="24" height="24" fill="none" stroke="currentColor" strokeWidth="4" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>,
+            Settings: () => <svg width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>,
+            Sun: () => <svg width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>,
+            Moon: () => <svg width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>,
+            Download: () => <svg width="24" height="24" fill="none" stroke="currentColor" strokeWidth="3" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+        };
+
+        const Button3D = ({ onClick, children, variant = 'primary', disabled = false, className = '', color = 'green' }) => {
+            const baseStyle = "font-bold font-rubik transition-all transform active:translate-y-1 active:border-b-0 border-b-4 flex justify-center items-center gap-2 rounded-2xl";
+            const variants = {
+                primary: `bg-${color}-500 text-white border-${color}-700 hover:bg-${color}-600`,
+                secondary: "bg-white text-gray-700 border-gray-200 hover:bg-gray-50 dark:bg-gray-800 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-700",
+                danger: "bg-red-500 text-white border-red-700 hover:bg-red-600",
+                disabled: "bg-gray-200 text-gray-400 border-gray-300 cursor-not-allowed dark:bg-gray-700 dark:border-gray-600 dark:text-gray-500"
+            };
+            return (
+                <button onClick={onClick} disabled={disabled} className={`${baseStyle} ${disabled ? variants.disabled : variants[variant]} ${className}`}>
+                    {children}
+                </button>
+            );
+        };
+
+        const formatBytes = (bytes) => {
+            if (bytes === 0) return '0 Bytes';
+            const k = 1024;
+            const sizes =['Bytes', 'KB', 'MB', 'GB'];
+            const i = Math.floor(Math.log(bytes) / Math.log(k));
+            return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+        };
+
+        const App = () => {
+            const [user, setUser] = useState(() => {
+                try { return JSON.parse(localStorage.getItem('fsp_user')) || null; } catch(e) { return null; }
+            });
+            const [nameInput, setNameInput] = useState('');
+            const[activeTab, setActiveTab] = useState('send'); 
+            
+            const [darkMode, setDarkMode] = useState(() => localStorage.getItem('fsp_dark') === 'true');
+            const[themeColor, setThemeColor] = useState(() => localStorage.getItem('fsp_color') || 'emerald');
+
+            const[onlineUsers, setOnlineUsers] = useState([]);
+            const [selectedFiles, setSelectedFiles] = useState([]);
+            
+            const[isUploading, setIsUploading] = useState(false);
+            const[uploadProgress, setUploadProgress] = useState(0);
+            
+            const [incomingRequests, setIncomingRequests] = useState([]);
+            const[isDownloading, setIsDownloading] = useState(false);
+            const[downloadProgress, setDownloadProgress] = useState(0);
+            const [downloadedFiles, setDownloadedFiles] = useState([]);
+
+            const fileInputRef = useRef(null);
+
+            useEffect(() => { 
+                localStorage.setItem('fsp_dark', darkMode);
+                if (darkMode) document.documentElement.classList.add('dark');
+                else document.documentElement.classList.remove('dark');
+                localStorage.setItem('fsp_color', themeColor);
+            }, [darkMode, themeColor]);
+
+            useEffect(() => {
+                if (!user || !supabase) return;
+
+                const updatePresence = async () => {
+                    await supabase.from('users').upsert({ id: user.id, username: user.username, last_seen: new Date().toISOString() });
+                };
+
+                updatePresence();
+                const interval = setInterval(updatePresence, 5000);
+
+                const fetchUsers = async () => {
+                    const tenSecondsAgo = new Date(Date.now() - 10000).toISOString();
+                    const { data } = await supabase.from('users').select('*').neq('id', user.id).gt('last_seen', tenSecondsAgo);
+                    if(data) setOnlineUsers(data);
+                };
+                fetchUsers();
+                const usersInterval = setInterval(fetchUsers, 5000);
+
+                const channel = supabase.channel('transfers_channel')
+                    .on('postgres_changes', { event: '*', schema: 'public', table: 'transfers', filter: `receiver_id=eq.${user.id}` }, (payload) => {
+                        if (payload.eventType === 'INSERT' && payload.new.status === 'pending') {
+                            setIncomingRequests(prev =>[payload.new, ...prev]);
+                        } else if (payload.eventType === 'UPDATE' && payload.new.status === 'ready_to_download') {
+                            startDownloadProcess(payload.new);
+                        }
+                    })
+                    .subscribe();
+
+                return () => {
+                    clearInterval(interval);
+                    clearInterval(usersInterval);
+                    supabase.removeChannel(channel);
+                };
+            }, [user]);
+
+            const handleLogin = () => {
+                if (!nameInput.trim()) return;
+                const newUser = { id: generateSafeID(), username: nameInput.trim() };
+                localStorage.setItem('fsp_user', JSON.stringify(newUser));
+                setUser(newUser);
+            };
+
+            const handleFileSelect = (e) => {
+                if (e.target.files.length > 0) setSelectedFiles(prev => [...prev, ...Array.from(e.target.files)]);
+                e.target.value = null;
+            };
+
+            const removeFile = (index) => {
+                setSelectedFiles(prev => prev.filter((_, i) => i !== index));
+            };
+
+            const sendFilesToUser = async (receiverId) => {
+                if (selectedFiles.length === 0 || !supabase) return;
+                
+                const totalSize = selectedFiles.reduce((acc, file) => acc + file.size, 0);
+                const transferId = generateSafeID();
+                const filesMeta = selectedFiles.map(f => ({ name: f.name, size: f.size, type: f.type, path: `${transferId}/${f.name}` }));
+
+                await supabase.from('transfers').insert({
+                    id: transferId, sender_id: user.id, sender_name: user.username, receiver_id: receiverId,
+                    status: 'pending', files_meta: filesMeta, total_size: totalSize
+                });
+
+                setIsUploading(true);
+                setUploadProgress(0);
+
+                const waitChannel = supabase.channel(`wait_${transferId}`)
+                    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'transfers', filter: `id=eq.${transferId}` }, async (payload) => {
+                        if (payload.new.status === 'accepted') {
+                            let uploadedBytes = 0;
+                            for (let i = 0; i < selectedFiles.length; i++) {
+                                const file = selectedFiles[i];
+                                const path = `${transferId}/${file.name}`;
+                                
+                                await new Promise((resolve) => {
+                                    const xhr = new XMLHttpRequest();
+                                    xhr.open('POST', `https://durfamamnlfqkhsjstwn.supabase.co/storage/v1/object/shared_files/${path}`);
+                                    xhr.setRequestHeader('Authorization', `Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR1cmZhbWFtbmxmcWtoc2pzdHduIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYxODU0MTEsImV4cCI6MjA5MTc2MTQxMX0.Qanw8-jlAQBPJEIXv4ilsb5d-8sjKHonEHZXwmUlK8Y`);
+                                    xhr.setRequestHeader('apikey', `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR1cmZhbWFtbmxmcWtoc2pzdHduIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYxODU0MTEsImV4cCI6MjA5MTc2MTQxMX0.Qanw8-jlAQBPJEIXv4ilsb5d-8sjKHonEHZXwmUlK8Y`);
+                                    xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+
+                                    xhr.upload.onprogress = (event) => {
+                                        if (event.lengthComputable) {
+                                            const currentTotalUploaded = uploadedBytes + event.loaded;
+                                            setUploadProgress(Math.round((currentTotalUploaded / totalSize) * 100));
+                                        }
+                                    };
+                                    xhr.onload = () => resolve();
+                                    xhr.onerror = () => resolve(); // نتجاهل الخطأ ونكمل لتفادي توقف التطبيق
+                                    xhr.send(file);
+                                });
+                                uploadedBytes += file.size;
+                            }
+
+                            await supabase.from('transfers').update({ status: 'ready_to_download' }).eq('id', transferId);
+                            setIsUploading(false);
+                            setSelectedFiles([]);
+                            alert("تم إرسال الملفات بنجاح!");
+                            supabase.removeChannel(waitChannel);
+                        } else if (payload.new.status === 'rejected') {
+                            setIsUploading(false);
+                            alert("قام الطرف الآخر برفض الاستلام.");
+                            supabase.removeChannel(waitChannel);
+                        }
+                    }).subscribe();
+            };
+
+            const acceptTransfer = async (transfer) => {
+                setIncomingRequests(prev => prev.filter(req => req.id !== transfer.id));
+                setIsDownloading(true);
+                setDownloadProgress(0);
+                setDownloadedFiles([]);
+                await supabase.from('transfers').update({ status: 'accepted' }).eq('id', transfer.id);
+            };
+
+            const rejectTransfer = async (transferId) => {
+                setIncomingRequests(prev => prev.filter(req => req.id !== transferId));
+                await supabase.from('transfers').update({ status: 'rejected' }).eq('id', transferId);
+            };
+
+            const startDownloadProcess = async (transfer) => {
+                setIsDownloading(true);
+                setDownloadProgress(0);
+                
+                const downloadedUrls =[];
+                let downloadedBytes = 0;
+
+                for (let i = 0; i < transfer.files_meta.length; i++) {
+                    const fileMeta = transfer.files_meta[i];
+                    await new Promise((resolve) => {
+                        const xhr = new XMLHttpRequest();
+                        xhr.open('GET', `https://durfamamnlfqkhsjstwn.supabase.co/storage/v1/object/public/shared_files/${fileMeta.path}`);
+                        xhr.responseType = 'blob';
+
+                        xhr.onprogress = (event) => {
+                            if (event.lengthComputable) {
+                                const currentTotalDownloaded = downloadedBytes + event.loaded;
+                                setDownloadProgress(Math.round((currentTotalDownloaded / transfer.total_size) * 100));
+                            }
+                        };
+                        xhr.onload = () => {
+                            if (xhr.status === 200) {
+                                downloadedUrls.push({ name: fileMeta.name, url: URL.createObjectURL(xhr.response) });
+                                downloadedBytes += fileMeta.size;
+                            }
+                            resolve();
+                        };
+                        xhr.send();
+                    });
+                }
+                setDownloadProgress(100);
+                setDownloadedFiles(downloadedUrls);
+                await supabase.from('transfers').update({ status: 'completed' }).eq('id', transfer.id);
+            };
+
+            const saveFilesLocally = () => {
+                downloadedFiles.forEach(file => {
+                    const a = document.createElement('a');
+                    a.href = file.url;
+                    a.download = file.name;
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                });
+                setIsDownloading(false);
+                setDownloadedFiles([]);
+            };
+
+            if (!user) {
+                return (
+                    <div className="flex h-screen w-full items-center justify-center p-6 bg-gray-50 dark:bg-gray-900 transition-colors duration-300">
+                        <div className="w-full max-w-sm text-center animate-fade">
+                            <div className="flex justify-center mb-6">
+                                <img src="https://i.ibb.co/Xk7vDc00/c68bb6c3-95fe-4b95-8ae6-32793c52b704.jpg" className="w-24 h-24 rounded-3xl shadow-xl border-4 border-white dark:border-gray-800" />
+                            </div>
+                            <h1 className={`text-3xl font-black mb-2 text-${themeColor}-500`}>Flash Share</h1>
+                            <p className="text-gray-500 font-bold mb-8 text-sm">نقل الملفات السريع</p>
+                            
+                            <div className="bg-white dark:bg-gray-800 p-6 rounded-3xl shadow-sm border-2 border-gray-100 dark:border-gray-700">
+                                <input 
+                                    type="text" 
+                                    value={nameInput}
+                                    onChange={(e) => setNameInput(e.target.value)}
+                                    placeholder="اكتب اسمك للظهور..."
+                                    className="w-full text-center p-4 rounded-2xl bg-gray-50 dark:bg-gray-900 border-2 border-gray-200 dark:border-gray-700 outline-none font-bold text-gray-800 dark:text-white mb-6"
+                                />
+                                <Button3D onClick={handleLogin} disabled={!nameInput.trim()} color={themeColor} className="w-full py-4 text-lg">
+                                    دخول التطبيق
+                                </Button3D>
+                            </div>
+                        </div>
+                    </div>
+                );
+            }
+
+            return (
+                <div className="flex flex-col h-screen w-full bg-gray-50 dark:bg-gray-900 text-gray-800 dark:text-gray-100 font-rubik overflow-hidden">
+                    
+                    <header className="p-5 flex items-center justify-between bg-white dark:bg-gray-800 border-b-2 border-gray-200 dark:border-gray-700 shadow-sm shrink-0 z-10">
+                        <div className="flex items-center gap-3">
+                            <div className={`w-12 h-12 rounded-2xl bg-${themeColor}-100 dark:bg-${themeColor}-900 flex items-center justify-center text-${themeColor}-500 border-2 border-${themeColor}-200 dark:border-${themeColor}-800`}>
+                                <Icons.User />
+                            </div>
+                            <div>
+                                <p className="text-xs font-black text-gray-400 uppercase">مرحباً بك</p>
+                                <h2 className="text-lg font-black">{user.username}</h2>
+                            </div>
+                        </div>
+                        <Button3D variant="secondary" onClick={() => setActiveTab('settings')} className="p-3">
+                            <Icons.Settings />
+                        </Button3D>
+                    </header>
+
+                    <main className="flex-1 overflow-y-auto p-4 pb-28">
+                        {/* صفحة الإرسال */}
+                        {activeTab === 'send' && (
+                            <div className="space-y-6 max-w-xl mx-auto animate-fade">
+                                <div className="bg-white dark:bg-gray-800 rounded-3xl p-5 border-2 border-gray-200 dark:border-gray-700">
+                                    <h3 className="text-sm font-black text-gray-400 mb-4">الملفات المراد إرسالها</h3>
+                                    
+                                    {selectedFiles.length === 0 ? (
+                                        <div className="text-center py-6">
+                                            <input type="file" multiple ref={fileInputRef} onChange={handleFileSelect} className="hidden" />
+                                            <Button3D variant="secondary" onClick={() => fileInputRef.current.click()} className="w-full py-4 bg-gray-50 dark:bg-gray-700">
+                                                <Icons.Paperclip /> اختر ملفات
+                                            </Button3D>
+                                        </div>
+                                    ) : (
+                                        <div className="space-y-3 mb-4 max-h-48 overflow-y-auto">
+                                            {selectedFiles.map((f, i) => (
+                                                <div key={i} className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-900 rounded-2xl border-2 border-gray-100 dark:border-gray-700">
+                                                    <div className="truncate flex-1 font-bold text-sm">{f.name} <span className="text-gray-400 text-xs block">{formatBytes(f.size)}</span></div>
+                                                    <button onClick={() => removeFile(i)} className="text-red-500 p-2"><Icons.Trash /></button>
+                                                </div>
+                                            ))}
+                                            <div className="pt-2 flex gap-2">
+                                                <Button3D variant="secondary" onClick={() => fileInputRef.current.click()} className="flex-1 py-3 text-sm">إضافة المزيد</Button3D>
+                                                <Button3D variant="danger" onClick={() => setSelectedFiles([])} className="flex-1 py-3 text-sm">مسح الكل</Button3D>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+
+                                {isUploading && (
+                                    <div className="bg-white dark:bg-gray-800 rounded-3xl p-5 border-2 border-gray-200 dark:border-gray-700 text-center">
+                                        <h3 className="text-sm font-black text-gray-500 mb-3">جاري إرسال الملفات...</h3>
+                                        <div className="w-full bg-gray-100 dark:bg-gray-700 rounded-full h-4 overflow-hidden mb-2">
+                                            <div className={`bg-${themeColor}-500 h-4 rounded-full transition-all`} style={{ width: `${uploadProgress}%` }}></div>
+                                        </div>
+                                        <span className="font-bold text-sm">{uploadProgress}%</span>
+                                    </div>
+                                )}
+
+                                <div className="bg-white dark:bg-gray-800 rounded-3xl p-5 border-2 border-gray-200 dark:border-gray-700">
+                                    <h3 className="text-sm font-black text-gray-400 mb-4">الأجهزة المتاحة حالياً</h3>
+                                    {onlineUsers.length === 0 ? (
+                                        <div className="text-center py-8">
+                                            <p className="font-bold text-gray-400">لا يوجد أحد متصل الآن...</p>
+                                        </div>
+                                    ) : (
+                                        <div className="space-y-3">
+                                            {onlineUsers.map(ou => (
+                                                <div key={ou.id} className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-900 rounded-2xl border-2 border-gray-100 dark:border-gray-700">
+                                                    <div className="flex items-center gap-3">
+                                                        <div className="relative">
+                                                            <div className="w-10 h-10 rounded-full bg-gray-200 dark:bg-gray-700 flex items-center justify-center"><Icons.User /></div>
+                                                            <div className="absolute bottom-0 right-0 w-3 h-3 bg-green-500 border-2 border-white dark:border-gray-900 rounded-full"></div>
+                                                        </div>
+                                                        <span className="font-bold">{ou.username}</span>
+                                                    </div>
+                                                    <Button3D onClick={() => sendFilesToUser(ou.id)} disabled={selectedFiles.length === 0 || isUploading} color={themeColor} className="px-4 py-2 text-sm">
+                                                        إرسال
+                                                    </Button3D>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        )}
+
+                        {/* صفحة الاستلام */}
+                        {activeTab === 'receive' && (
+                            <div className="space-y-6 max-w-xl mx-auto animate-fade">
+                                <div className="bg-white dark:bg-gray-800 rounded-3xl p-5 border-2 border-gray-200 dark:border-gray-700">
+                                    <h3 className="text-sm font-black text-gray-400 mb-4">طلبات الاستلام</h3>
+                                    
+                                    {incomingRequests.length === 0 && !isDownloading && downloadedFiles.length === 0 ? (
+                                        <div className="text-center py-10 font-bold text-gray-400">لا توجد طلبات جديدة.</div>
+                                    ) : (
+                                        <div className="space-y-4">
+                                            {incomingRequests.map(req => (
+                                                <div key={req.id} className={`p-4 rounded-2xl bg-${themeColor}-50 dark:bg-${themeColor}-900/30 border-2 border-${themeColor}-200 dark:border-${themeColor}-800`}>
+                                                    <p className="font-bold mb-1">صديقك <span className={`text-${themeColor}-500`}>{req.sender_name}</span> يرسل لك ملفات.</p>
+                                                    <p className="text-xs text-gray-500 font-bold mb-4">الحجم الإجمالي: {formatBytes(req.total_size)}</p>
+                                                    <div className="flex gap-2">
+                                                        <Button3D onClick={() => acceptTransfer(req)} color={themeColor} className="flex-1 py-3">قبول</Button3D>
+                                                        <Button3D variant="secondary" onClick={() => rejectTransfer(req.id)} className="flex-1 py-3 text-red-500">رفض</Button3D>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+
+                                {isDownloading && downloadedFiles.length === 0 && (
+                                    <div className="bg-white dark:bg-gray-800 rounded-3xl p-6 border-2 border-gray-200 dark:border-gray-700 text-center">
+                                        <h3 className="text-lg font-black mb-4">جاري الاستلام...</h3>
+                                        <div className="text-3xl font-black mb-2 text-blue-500">{downloadProgress}%</div>
+                                        <div className="w-full bg-gray-100 dark:bg-gray-700 rounded-full h-3 overflow-hidden">
+                                            <div className="bg-blue-500 h-3 rounded-full transition-all" style={{ width: `${downloadProgress}%` }}></div>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {downloadedFiles.length > 0 && (
+                                    <div className="bg-green-50 dark:bg-green-900/20 rounded-3xl p-6 border-2 border-green-200 dark:border-green-800 text-center">
+                                        <div className="w-16 h-16 bg-green-500 text-white rounded-full flex items-center justify-center mx-auto mb-4 border-4 border-green-200"><Icons.Check /></div>
+                                        <h3 className="text-xl font-black text-green-700 dark:text-green-400 mb-6">تم الاستلام بنجاح!</h3>
+                                        <Button3D onClick={saveFilesLocally} color="green" className="w-full py-4 text-lg">
+                                            <Icons.Download /> حفظ في جهازي
+                                        </Button3D>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        {/* صفحة الإعدادات */}
+                        {activeTab === 'settings' && (
+                            <div className="space-y-6 max-w-xl mx-auto bg-white dark:bg-gray-800 p-6 rounded-3xl border-2 border-gray-200 dark:border-gray-700 animate-fade">
+                                <h2 className="text-xl font-black mb-4">المظهر (ليلي / نهاري)</h2>
+                                <div className="bg-gray-50 dark:bg-gray-900 p-2 rounded-2xl flex gap-2 border-2 border-gray-100 dark:border-gray-700 mb-8">
+                                    <Button3D onClick={() => setDarkMode(false)} variant={!darkMode ? 'primary' : 'secondary'} color={themeColor} className="flex-1 py-3 text-sm"><Icons.Sun /> نهاري</Button3D>
+                                    <Button3D onClick={() => setDarkMode(true)} variant={darkMode ? 'primary' : 'secondary'} color={themeColor} className="flex-1 py-3 text-sm"><Icons.Moon /> ليلي</Button3D>
+                                </div>
+                                <h2 className="text-xl font-black mb-4">ألوان التطبيق (16 لون)</h2>
+                                <div className="grid grid-cols-4 gap-3 p-4 bg-gray-50 dark:bg-gray-900 rounded-3xl border-2 border-gray-100 dark:border-gray-700">
+                                    {THEME_COLORS.map((color) => (
+                                        <button key={color} onClick={() => setThemeColor(color)} 
+                                            className={`aspect-square rounded-2xl flex items-center justify-center transition-all transform active:scale-95 bg-${color}-500 border-b-4 border-${color}-700 shadow-sm ${themeColor === color ? `scale-110 ring-4 ring-${color}-500 dark:ring-${color}-500 z-10` : ''}`}>
+                                            {themeColor === color && <div className="text-white"><Icons.Check /></div>}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+                    </main>
+
+                    {/* القائمة السفلية مطابقة للصورة */}
+                    <nav className="absolute bottom-0 w-full bg-white dark:bg-gray-800 border-t-2 border-gray-200 dark:border-gray-700 px-4 pb-6 pt-3 z-50 rounded-t-3xl shadow-[0_-10px_20px_rgba(0,0,0,0.05)]">
+                        <div className="max-w-xl mx-auto flex gap-6">
+                            
+                            {/* زر Receive (الاستلام - على اليسار) */}
+                            <Button3D onClick={() => setActiveTab('receive')} variant={activeTab === 'receive' ? 'primary' : 'secondary'} color={themeColor} className="flex-1 py-3 flex-col gap-1 text-sm relative border-b-4">
+                                <Icons.Receive /> Receive
+                                {incomingRequests.length > 0 && (
+                                    <span className="absolute top-2 right-2 flex h-3 w-3">
+                                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
+                                      <span className="relative inline-flex rounded-full h-3 w-3 bg-red-500"></span>
+                                    </span>
+                                )}
+                            </Button3D>
+                            
+                            {/* زر Send (الإرسال - على اليمين) */}
+                            <Button3D onClick={() => setActiveTab('send')} variant={activeTab === 'send' ? 'primary' : 'secondary'} color={themeColor} className="flex-1 py-3 flex-col gap-1 text-sm relative border-b-4">
+                                <Icons.Send /> Send
+                                {selectedFiles.length > 0 && (
+                                    <span className={`absolute top-2 left-2 bg-${themeColor}-600 text-white text-[10px] w-5 h-5 flex items-center justify-center rounded-full border-2 border-white`}>
+                                        {selectedFiles.length}
+                                    </span>
+                                )}
+                            </Button3D>
+
+                        </div>
+                    </nav>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<ErrorBoundary><App /></ErrorBoundary>);
+    </script>
+</body>
+</html>
